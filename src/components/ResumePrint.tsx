@@ -152,17 +152,18 @@ export function ResumePrint({ data }: ResumePrintProps) {
         </div>
       </section>
 
-      {/* ── Projects (condensed — name + one-liner) ──────── */}
+      {/* ── Projects (name on its own line, description flows below) ───── */}
       {topProjects.length > 0 && (
         <section className="resume-print__section">
           <h2 className="resume-print__section-title">Some of my Projects</h2>
           {topProjects.map((p) => (
             <div key={p.id} className="resume-print__project">
-              <span className="resume-print__project-name">{p.name}</span>
-              <span className="resume-print__project-sep"> — </span>
-              <span className="resume-print__project-desc-inline">
-                {p.description.length > 130 ? p.description.slice(0, 127) + '…' : p.description}
-              </span>
+              <div className="resume-print__project-header">
+                <span className="resume-print__project-name">{p.name}</span>
+              </div>
+              <p className="resume-print__project-desc-inline">
+                {p.description}
+              </p>
             </div>
           ))}
         </section>
