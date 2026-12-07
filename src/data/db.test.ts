@@ -1,21 +1,9 @@
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect } from 'vitest';
 
-// Mock sql.js — we only test the mapper functions, not actual DB queries
-// The mappers are internal to db.ts, so we test them via the queryAll mock
+// This file verifies the generated type contracts only — it does not touch the
+// database or sql.js. The mappers live inside db.ts and aren't exported, so we
+// assert the shape of the public types instead (a compile-time contract check).
 
-// We need to mock the module to access internal mappers
-// Strategy: mock initDatabase + getDb, then test that the mappers produce correct output
-
-// Mock initSqlJs to avoid loading WASM
-vi.mock('sql.js', () => ({
-  default: vi.fn(),
-}));
-
-// We can't directly test the internal mappers without exporting them.
-// Instead, we test the type contracts: verify that the generated types
-// match what db.ts expects. This is a compile-time test.
-
-// Import the types to verify they're usable
 import type {
   Role,
   TimelineEvent,
