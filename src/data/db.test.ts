@@ -1,12 +1,10 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi } from 'vitest';
 
 // Mock sql.js — we only test the mapper functions, not actual DB queries
 // The mappers are internal to db.ts, so we test them via the queryAll mock
 
 // We need to mock the module to access internal mappers
 // Strategy: mock initDatabase + getDb, then test that the mappers produce correct output
-
-import initSqlJs from 'sql.js';
 
 // Mock initSqlJs to avoid loading WASM
 vi.mock('sql.js', () => ({
@@ -21,13 +19,8 @@ vi.mock('sql.js', () => ({
 import type {
   Role,
   TimelineEvent,
-  Tool,
-  Skill,
-  Education,
-  Award,
   Project,
   GraphNodeData,
-  GraphLinkData,
   ContributionRole,
 } from '../types';
 
