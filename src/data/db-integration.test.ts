@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import initSqlJs from 'sql.js';
 import { readFileSync } from 'fs';
-import { join, resolve } from 'path';
+import { resolve } from 'path';
 
 // Load the actual profile.db committed to the repo
 const DB_PATH = resolve(import.meta.dirname, '..', '..', 'public', 'profile.db');
