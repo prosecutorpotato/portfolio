@@ -60,6 +60,12 @@ export function Contact() {
       return;
     }
 
+    // A result message from an earlier attempt must not reset the form to
+    // idle (re-enabling the button) while this request is still in flight.
+    if (resetTimer.current) {
+      clearTimeout(resetTimer.current);
+      resetTimer.current = null;
+    }
     setStatus('sending');
     // No names or addresses in the log: the buffer is shown on the error screen.
     log.info('FORM', 'Submitting contact form');
@@ -156,13 +162,17 @@ export function Contact() {
           <form className="contact-form" onSubmit={handleSubmit}>
             {/* Honeypot — off-screen and skipped by keyboard and screen readers. */}
             <div className="contact-form__honeypot" aria-hidden="true">
-              <label htmlFor="contact-website">Leave this field empty</label>
+              <label htmlFor="contact-hp">Leave this field empty</label>
+              {/* Neutral id and ignore hints so password managers and autofill
+                  don't fill it in for a real visitor. */}
               <input
-                id="contact-website"
+                id="contact-hp"
                 type="text"
                 name="_honey"
                 tabIndex={-1}
                 autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
                 value={honeypot}
                 onChange={(e) => setHoneypot(e.target.value)}
               />
@@ -180,7 +190,6 @@ export function Contact() {
                 onChange={update('name')}
                 placeholder="Your name"
                 autoComplete="name"
-                maxLength={200}
                 required
               />
             </div>
@@ -197,7 +206,6 @@ export function Contact() {
                 onChange={update('email')}
                 placeholder="you@example.com"
                 autoComplete="email"
-                maxLength={320}
                 required
               />
             </div>
@@ -213,7 +221,6 @@ export function Contact() {
                 onChange={update('message')}
                 placeholder="What would you like to talk about?"
                 rows={5}
-                maxLength={5000}
                 required
               />
             </div>
@@ -227,7 +234,7 @@ export function Contact() {
             </button>
 
             {/* Always in the DOM so screen readers announce the result when it appears. */}
-            <div role="status" aria-live="polite">
+            <div className="contact-form__status-region" role="status" aria-live="polite">
               {status === 'success' && (
                 <p className="contact-form__status contact-form__status--success">
                   Message sent! I'll get back to you soon — or reach me directly at kenjisison2@gmail.com

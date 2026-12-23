@@ -118,8 +118,15 @@ export function initDatabase(): Promise<Database> {
     attempt.then(
       (opened) => {
         // Ignore a result that resetDatabase() has already superseded.
-        if (initPromise === attempt) db = opened;
-        else opened.close();
+        if (initPromise === attempt) {
+          db = opened;
+        } else {
+          try {
+            opened.close();
+          } catch (e) {
+            log.warn('DB', 'Error closing a superseded database (ignored)', e);
+          }
+        }
       },
       () => {
         if (initPromise === attempt) initPromise = null;

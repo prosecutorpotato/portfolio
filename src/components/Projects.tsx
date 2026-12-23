@@ -47,6 +47,9 @@ export function Projects({ projects }: ProjectsProps) {
   // the tallest value so all tiles are uniform without clipping content.
   useLayoutEffect(() => {
     if (!marqueeReady) return;
+    // A pinned card is expanded; measuring now would make every collapsed
+    // card as tall as the expanded one. Measure again once it is released.
+    if (pinnedId !== null) return;
     const section = ref.current;
     if (!section) return;
     const cards = section.querySelectorAll<HTMLElement>('.project-marquee-card');
@@ -60,7 +63,7 @@ export function Projects({ projects }: ProjectsProps) {
     });
 
     section.style.setProperty('--card-collapsed-height', `${max}px`);
-  }, [marqueeReady, projects, ref, layoutVersion]);
+  }, [marqueeReady, projects, ref, layoutVersion, pinnedId]);
 
   // Card text wraps differently at other widths, so the tallest card changes.
   // Re-measure when the window width changes (not on height-only changes,

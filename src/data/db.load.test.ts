@@ -115,7 +115,7 @@ describe('loadProfileData', () => {
   });
 
   test('works without localStorage (site data blocked)', async () => {
-    expect(typeof localStorage).toBe('undefined');
+    vi.stubGlobal('localStorage', undefined);
     const { loadProfileData, clearStaleStorageKeys } = await loadModule();
     expect(() => clearStaleStorageKeys()).not.toThrow();
     await expect(loadProfileData()).resolves.toBeTruthy();
@@ -160,9 +160,14 @@ describe('initDatabase lifecycle', () => {
     const first = initDatabase();
     resetDatabase();
     const second = initDatabase();
-    const [, secondDb] = await Promise.all([first, second]);
+    const [firstDb, secondDb] = await Promise.all([first, second]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(secondDb).not.toBe(firstDb);
+    // The newer load wins, and the superseded database has been closed.
     expect(getDb()).toBe(secondDb);
     expect(getDb().exec('SELECT 1')[0].values[0][0]).toBe(1);
+    expect(() => firstDb.exec('SELECT 1')).toThrow();
   });
 });
 

@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+# Runs for master queue behind each other, so the newest commit is always the
+# last one deployed and a deploy that has started is never cancelled.
+# A new push to a pull request replaces that PR's previous run.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ── Checks: run on every PR and before every deploy ──
   # Includes the auto-PRs from portfolio-backend, so a database that fails the
@@ -34,26 +41,19 @@ jobs:
       - name: Type-check and build
         run: npm run build:ci
 
-      - uses: actions/configure-pages@v5
-        if: github.event_name != 'pull_request'
-
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         with:
           path: dist
 
   # ── Deploy: master only, and only what the checks above built ──
   deploy:
     needs: test
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       pages: write
       id-token: write
-    # Let a deploy that has started finish; queue the next one behind it.
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

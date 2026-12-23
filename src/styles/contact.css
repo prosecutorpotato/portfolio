@@ -221,3 +221,9 @@
   height: 1px;
   overflow: hidden;
 }
+
+/* The live region is always present so results are announced. While empty it
+   must not add a flex gap below the submit button. */
+.contact-form__status-region:empty {
+  margin-top: calc(-1 * var(--space-sm));
+}

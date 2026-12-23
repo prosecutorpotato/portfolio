@@ -66,6 +66,8 @@ export function Timeline({ events, roles }: TimelineProps) {
     // (centre line, "Now" marker, role spans, nodes) always agrees.
     const render = (animate: boolean) => {
       renderedWidth = measure();
+      // A redraw replaces every node, so nothing is hovered or focused any more.
+      if (!animate) setHoveredEvents([]);
 
       // ── Compute layout (pure, testable) ─────────────────
       const layout = computeTimelineLayout(events, roles, renderedWidth);
@@ -205,6 +207,7 @@ export function Timeline({ events, roles }: TimelineProps) {
         .on('keydown', (event: KeyboardEvent, d) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
+            if (event.repeat) return; // holding the key must not toggle repeatedly
             togglePin(d);
           }
         });

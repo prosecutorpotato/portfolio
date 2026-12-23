@@ -37,20 +37,12 @@ function StreamText({ text, start, speed = 35 }: { text: string; start: boolean;
     return () => clearInterval(interval);
   }, [start, speed, words]);
 
-  // The full text is always in the document for screen readers, search
-  // engines and "find in page"; the word-by-word reveal is a purely visual
-  // layer on top. (Previously the text did not exist until it had been
-  // scrolled into view and animated, and assistive technology read it out in
-  // fragments as it changed.)
+  if (!start) return null;
+
   return (
     <>
-      <span className="visually-hidden">{text}</span>
-      {start && (
-        <span aria-hidden="true">
-          {words.slice(0, count).join(' ')}
-          {!complete && <span className="stream-cursor">▋</span>}
-        </span>
-      )}
+      {words.slice(0, count).join(' ')}
+      {!complete && <span className="stream-cursor">▋</span>}
     </>
   );
 }
