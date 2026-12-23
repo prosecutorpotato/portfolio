@@ -18,12 +18,18 @@ import { log } from '../lib/logger';
 
 let db: Database | null = null;
 let SQL: SqlJsStatic | null = null;
+/** The in-flight (or completed) initialisation, shared by concurrent callers. */
+let initPromise: Promise<Database> | null = null;
 
-// Versioned key — bump when schema changes to invalidate stale localStorage caches
-const DB_STORAGE_KEY = 'kenji-profile-db-v6';
-
-// Prior versions to clear on retry so stale caches don't survive a schema bump.
-const STALE_STORAGE_KEYS = [
+// Earlier versions of the site cached the whole database in localStorage under
+// these keys. The cache was never read (it was cleared before every load) and
+// every visit paid to export, base64-encode and store the database — and with
+// a database over ~3.5 MB the write simply failed on quota. The browser's HTTP
+// cache already handles repeat visits, so the cache is gone; these keys are
+// only removed, to give returning visitors their storage back.
+const LEGACY_STORAGE_KEYS = [
+  'kenji-profile-db-v6',
+  'kenji-profile-db-v5',
   'kenji-profile-db-v4',
   'kenji-profile-db-v3',
   'kenji-profile-db-v2',
@@ -31,26 +37,38 @@ const STALE_STORAGE_KEYS = [
 ];
 
 /**
- * Remove the current version's cache (force re-fetch) plus all known stale keys.
- * Called from the error-retry path in App.tsx.
+ * Remove database copies left in localStorage by earlier versions of the site.
+ *
+ * Never throws: localStorage access itself raises a SecurityError when the
+ * browser blocks site data (e.g. Safari with cookies disabled), and that must
+ * not stop the site from loading.
  */
 export function clearStaleStorageKeys(): void {
-  localStorage.removeItem(DB_STORAGE_KEY);
-  for (const key of STALE_STORAGE_KEYS) {
-    localStorage.removeItem(key);
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch (e) {
+    log.debug('DB', 'localStorage unavailable — nothing to clean up', e);
   }
 }
 
 type Row = Record<string, unknown>;
+type SqlParam = string | number | null;
 
-function queryAll(sql: string): Row[] {
+function queryAll(sql: string, params: SqlParam[] = []): Row[] {
   const stmt = getDb().prepare(sql);
-  const results: Row[] = [];
-  while (stmt.step()) {
-    results.push(stmt.getAsObject() as Row);
+  try {
+    stmt.bind(params);
+    const results: Row[] = [];
+    while (stmt.step()) {
+      results.push(stmt.getAsObject() as Row);
+    }
+    return results;
+  } finally {
+    // Always release the statement, including when step() throws.
+    stmt.free();
   }
-  stmt.free();
-  return results;
 }
 
 /**
@@ -78,80 +96,73 @@ function verifyDatabase(database: Database): boolean {
 }
 
 /**
- * Convert a Uint8Array to a base64 string in chunks to avoid
- * exceeding the call stack with spread operator on large arrays.
+ * Initialise the in-browser SQLite database.
+ *
+ * Architecture: Prisma is used at build time (in the portfolio-backend repo) to
+ * define the schema and seed all profile data. The resulting `.db` file is
+ * committed to `public/` and loaded at runtime via sql.js (SQLite compiled to
+ * WASM). The database is read-only at runtime; nothing is written back.
+ *
+ * Concurrent calls share one initialisation (React StrictMode mounts effects
+ * twice in development, which used to download and open the database twice).
+ * A failed initialisation is not remembered, so the next call starts fresh.
  */
-function uint8ToBase64(bytes: Uint8Array): string {
-  const CHUNK = 0x8000; // 32KB chunks
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    const chunk = bytes.subarray(i, i + CHUNK);
-    binary += String.fromCharCode.apply(null, Array.from(chunk));
+export function initDatabase(): Promise<Database> {
+  if (db) {
+    log.debug('DB', 'Database already initialized, reusing');
+    return Promise.resolve(db);
   }
-  return btoa(binary);
-}
-
-function base64ToUint8(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+  if (!initPromise) {
+    const attempt = openDatabase();
+    initPromise = attempt;
+    attempt.then(
+      (opened) => {
+        // Ignore a result that resetDatabase() has already superseded.
+        if (initPromise === attempt) db = opened;
+        else opened.close();
+      },
+      () => {
+        if (initPromise === attempt) initPromise = null;
+      },
+    );
   }
-  return bytes;
+  return initPromise;
 }
 
 /**
- * Initialise the in-browser SQLite database.
- *
- * Architecture: Prisma is used at build time to define the schema and seed
- * all profile data. The resulting `.db` file is copied to the public directory
- * and loaded at runtime via sql.js (SQLite compiled to WASM). Contact form
- * messages are written at runtime and persisted to localStorage.
+ * Discard the loaded database so the next load fetches and opens it again.
+ * Used by the error screen's "Try again": without this, a database that
+ * opened but then failed in a query would be reused forever.
  */
-export async function initDatabase(): Promise<Database> {
+export function resetDatabase(): void {
   if (db) {
-    log.debug('DB', 'Database already initialized, reusing');
-    return db;
+    try {
+      db.close();
+    } catch (e) {
+      log.warn('DB', 'Error closing database during reset (ignored)', e);
+    }
   }
+  db = null;
+  initPromise = null;
+}
 
+async function openDatabase(): Promise<Database> {
   // ── Step 1: Load sql.js WASM ────────────────────────────
   const baseUrl = import.meta.env.BASE_URL;
-  log.info('DB', `Initializing sql.js (loading WASM from ${baseUrl}sql-wasm.wasm)…`);
-  try {
-    SQL = await initSqlJs({
-      locateFile: () => `${baseUrl}sql-wasm.wasm`,
-    });
-    log.info('DB', 'sql.js WASM loaded successfully');
-  } catch (e) {
-    log.error('DB', 'Failed to load sql.js WASM', e);
-    throw new Error(`Failed to load SQLite WASM engine. The ${baseUrl}sql-wasm.wasm file may be missing or corrupted.`);
-  }
-
-  // ── Step 2: Try restoring from localStorage ─────────────
-  const stored = localStorage.getItem(DB_STORAGE_KEY);
-  if (stored) {
-    log.info('DB', 'Found cached database in localStorage, attempting restore…');
+  if (!SQL) {
+    log.info('DB', `Initializing sql.js (loading WASM from ${baseUrl}sql-wasm.wasm)…`);
     try {
-      const uint8 = base64ToUint8(stored);
-      log.debug('DB', `Cached database size: ${uint8.length} bytes`);
-      const storedDb = new SQL.Database(uint8);
-      if (verifyDatabase(storedDb)) {
-        db = storedDb;
-        log.info('DB', 'Database restored from localStorage cache ✓');
-        return db;
-      }
-      log.warn('DB', 'Cached database failed verification, discarding');
-      storedDb.close();
-      localStorage.removeItem(DB_STORAGE_KEY);
+      SQL = await initSqlJs({
+        locateFile: () => `${baseUrl}sql-wasm.wasm`,
+      });
+      log.info('DB', 'sql.js WASM loaded successfully');
     } catch (e) {
-      log.error('DB', 'Failed to restore from localStorage', e);
-      localStorage.removeItem(DB_STORAGE_KEY);
+      log.error('DB', 'Failed to load sql.js WASM', e);
+      throw new Error(`Failed to load SQLite WASM engine. The ${baseUrl}sql-wasm.wasm file may be missing or corrupted.`);
     }
-  } else {
-    log.debug('DB', 'No cached database in localStorage');
   }
 
-  // ── Step 3: Fetch from /profile.db ──────────────────────
+  // ── Step 2: Fetch profile.db ────────────────────────────
   log.info('FETCH', `Fetching ${baseUrl}profile.db…`);
   let response: Response;
   try {
@@ -162,12 +173,19 @@ export async function initDatabase(): Promise<Database> {
   }
 
   if (!response.ok) {
-    log.error('FETCH', `HTTP ${response.status} ${response.statusText} for ${baseUrl}profile.db`);
-    throw new Error(`Failed to load database (HTTP ${response.status} ${response.statusText}).`);
+    // statusText is empty over HTTP/2, so don't leave a dangling space.
+    const status = [response.status, response.statusText].filter(Boolean).join(' ');
+    log.error('FETCH', `HTTP ${status} for ${baseUrl}profile.db`);
+    throw new Error(`Failed to load database (HTTP ${status}).`);
   }
 
-  const buffer = await response.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch (e) {
+    log.error('FETCH', `Download of ${baseUrl}profile.db was interrupted`, e);
+    throw new Error('Network error while downloading the database file.');
+  }
   log.info('FETCH', `Fetched ${baseUrl}profile.db: ${bytes.length} bytes`);
 
   // Verify it looks like a SQLite file
@@ -178,7 +196,7 @@ export async function initDatabase(): Promise<Database> {
   }
   log.debug('FETCH', 'SQLite header verified ✓');
 
-  // ── Step 4: Load into sql.js ────────────────────────────
+  // ── Step 3: Load into sql.js ────────────────────────────
   log.info('DB', 'Loading database into sql.js…');
   let freshDb: Database;
   try {
@@ -195,22 +213,8 @@ export async function initDatabase(): Promise<Database> {
     throw new Error('Database loaded but verification failed — tables missing.');
   }
 
-  db = freshDb;
   log.info('DB', 'Database initialized and verified ✓');
-  persist();
-  return db;
-}
-
-function persist(): void {
-  if (!db) return;
-  try {
-    const data = db.export();
-    const b64 = uint8ToBase64(data);
-    localStorage.setItem(DB_STORAGE_KEY, b64);
-    log.debug('DB', `Persisted database to localStorage (${data.length} bytes)`);
-  } catch (e) {
-    log.warn('DB', 'Could not persist database to localStorage (non-fatal)', e);
-  }
+  return freshDb;
 }
 
 export function getDb(): Database {
@@ -229,6 +233,25 @@ function str(r: Row, key: string): string {
 
 function num(r: Row, key: string): number {
   return r[key] as number;
+}
+
+/**
+ * Parse a JSON-encoded string[] column. One malformed row must not take the
+ * whole site down, so anything unexpected becomes an empty list (and a warning).
+ */
+function stringList(r: Row, key: string): string[] {
+  const raw = r[key];
+  if (typeof raw !== 'string' || raw.trim() === '') return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string');
+    }
+    log.warn('QUERY', `Expected a JSON array in "${key}", got ${typeof parsed}`);
+  } catch (e) {
+    log.warn('QUERY', `Invalid JSON in "${key}" — treating as empty`, e);
+  }
+  return [];
 }
 
 function nullableStr(r: Row, key: string): string | null {
@@ -253,7 +276,7 @@ function getAllRoles(): Role[] {
     location: str(r, 'location'),
     description: str(r, 'description'),
     isCurrent: bool(r, 'is_current'),
-    achievements: JSON.parse(str(r, 'achievements')) as string[],
+    achievements: stringList(r, 'achievements'),
     createdAt: str(r, 'created_at'),
     updatedAt: str(r, 'updated_at'),
   }));
@@ -415,8 +438,9 @@ function getRoleDistribution(): CommitTagData[] {
 }
 
 function getGraphStat(key: string): number {
-  const result = getDb().exec(`SELECT value FROM graph_stats WHERE key = '${key}'`);
-  const count = result.length > 0 ? (result[0].values[0][0] as number) : 0;
+  const rows = queryAll('SELECT value FROM graph_stats WHERE key = ?', [key]);
+  const value = rows.length > 0 ? Number(rows[0].value) : 0;
+  const count = Number.isFinite(value) ? value : 0;
   log.debug('QUERY', `getGraphStat('${key}'): ${count}`);
   return count;
 }
@@ -432,14 +456,13 @@ function getGraphData(): GraphData {
 }
 
 // ── Public interface ───────────────────────────────────────
-// The module exports only three functions:
-//   initDatabase   — WASM lifecycle (load, cache, fetch, verify)
-//   loadProfileData — single entry point that inits + queries all data
-//   getDb          — escape hatch for direct SQL (used by verifyDatabase)
+//   loadProfileData       — single entry point that inits + queries all data
+//   resetDatabase         — drop the loaded database so the next load re-fetches
+//   clearStaleStorageKeys — remove localStorage copies left by older versions
+//   initDatabase / getDb  — WASM lifecycle and an escape hatch for direct SQL
 //
 // All individual query functions are internal. The interface is the test
-// surface: stub loadProfileData to test App.tsx, or stub queryAll to test
-// individual mappers.
+// surface: stub loadProfileData to test App.tsx.
 
 export async function loadProfileData(): Promise<ProfileData> {
   await initDatabase();
