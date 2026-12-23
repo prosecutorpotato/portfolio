@@ -3,19 +3,16 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
-  # ── Test gate: run unit + integration tests before deploying ──
+  # ── Checks: run on every PR and before every deploy ──
+  # Includes the auto-PRs from portfolio-backend, so a database that fails the
+  # integration tests is caught before it is merged rather than after.
   test:
     runs-on: ubuntu-latest
     steps:
@@ -24,36 +21,39 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - run: npm ci
+
+      - name: Lint
+        run: npm run lint
 
       - name: Run tests
         run: npm test
 
-  # ── Build + deploy: only runs if tests pass ──
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - run: npm ci
-
-      - run: npm run build:ci
+      - name: Type-check and build
+        run: npm run build:ci
 
       - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
         with:
           path: dist
 
+  # ── Deploy: master only, and only what the checks above built ──
   deploy:
-    needs: build
+    needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    # Let a deploy that has started finish; queue the next one behind it.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
