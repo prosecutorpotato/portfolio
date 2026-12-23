@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as d3 from 'd3';
-import type { GraphData, GraphNodeData, GraphLinkData } from '../types';
+import type { GraphData } from '../types';
+import { sanitizeGraph } from '../lib/graph';
 import { log } from '../lib/logger';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 import '../styles/skills.css';
@@ -126,11 +127,16 @@ export function Skills({ graph }: SkillsProps) {
       .domain([0, maxCommitCount])
       .range([6, 28]);
 
-    const nodes: SimNode[] = graph.nodes.map((d: GraphNodeData) => ({
+    const { nodes: graphNodes, links: graphLinks, droppedLinks } = sanitizeGraph(graph.nodes, graph.links);
+    if (droppedLinks > 0) {
+      log.warn('D3', `Skills: ignored ${droppedLinks} link(s) pointing at nodes that do not exist`);
+    }
+
+    const nodes: SimNode[] = graphNodes.map((d) => ({
       id: d.nodeId,
       name: d.name,
       group: d.group,
-      type: d.type as 'hub' | 'tool' | 'feature',
+      type: d.type,
       radius: d.type === 'hub'
         ? Math.max(radiusScale(d.commitCount), 18)
         : radiusScale(d.commitCount),
@@ -139,11 +145,11 @@ export function Skills({ graph }: SkillsProps) {
       color: d.color || '#94a3b8',
     }));
 
-    const links: SimLink[] = graph.links.map((d: GraphLinkData) => ({
+    const links: SimLink[] = graphLinks.map((d) => ({
       source: d.source,
       target: d.target,
       strength: d.strength,
-      kind: d.kind as 'membership' | 'related' | 'cooccurrence',
+      kind: d.kind,
       cooccurrence: d.cooccurrence,
     }));
 
@@ -151,8 +157,9 @@ export function Skills({ graph }: SkillsProps) {
     const svg = d3.select(svgRef.current);
     svg.selectAll('*').remove();
 
-    const containerWidth = svgRef.current.parentElement?.clientWidth || 800;
-    const width = containerWidth;
+    const svgEl = svgRef.current;
+    const measure = () => svgEl.parentElement?.clientWidth || 800;
+    let width = measure();
     const height = 560;
 
     svg.attr('width', width).attr('height', height);
@@ -296,21 +303,27 @@ export function Skills({ graph }: SkillsProps) {
     });
 
     // ── Resize handler ──────────────────────────────────────────────────
+    // Mobile browsers fire `resize` every time the address bar shows or hides
+    // during a scroll. Only react to a real change in width, and keep the same
+    // forces — swapping in weaker ones made the graph drift apart for good
+    // after the first resize.
     const resize = () => {
-      if (!svgRef.current) return;
-      const newWidth = svgRef.current.parentElement?.clientWidth || 800;
+      const newWidth = measure();
+      if (newWidth === width) return;
+      width = newWidth;
       svg.attr('width', newWidth).attr('viewBox', [-newWidth / 2, -height / 2, newWidth, height] as unknown as string);
-      simulation.force('x', d3.forceX().strength(0.05));
-      simulation.force('y', d3.forceY().strength(0.05));
       simulation.alpha(0.3).restart();
     };
     window.addEventListener('resize', resize);
 
     return () => {
       window.removeEventListener('resize', resize);
-      simulation.stop();
+      simulation.on('tick', null).stop();
+      svg.selectAll('*').interrupt();
     };
   }, [visible, graph]);
+
+  const maxRoleCount = Math.max(0, ...graph.roleDistribution.map((r) => r.count));
 
   return (
     <section id="skills" className="skills-section" ref={ref}>
@@ -334,12 +347,11 @@ export function Skills({ graph }: SkillsProps) {
             <p className="skills-roles__label">Role distribution by commit volume</p>
             <div className="skills-roles__bars">
               {graph.roleDistribution.map((role) => {
-                const maxCount = graph.roleDistribution[0].count;
-                const pct = (role.count / maxCount) * 100;
+                const pct = maxRoleCount > 0 ? (role.count / maxRoleCount) * 100 : 0;
                 return (
                   <div key={role.value} className="skills-role">
                     <span className="skills-role__name">{role.value}</span>
-                    <div className="skills-role__track">
+                    <div className="skills-role__track" aria-hidden="true">
                       <div className="skills-role__fill" style={{ width: `${pct}%` }} />
                     </div>
                     <span className="skills-role__count">{role.count}</span>

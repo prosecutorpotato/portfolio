@@ -23,6 +23,11 @@ function StreamText({ text, start, speed = 35 }: { text: string; start: boolean;
       setCount(0);
       return;
     }
+    // Respect "reduce motion": show the text at once instead of animating it.
+    if (prefersReducedMotion()) {
+      setCount(words.length);
+      return;
+    }
     let i = 0;
     const interval = setInterval(() => {
       i++;
@@ -30,16 +35,30 @@ function StreamText({ text, start, speed = 35 }: { text: string; start: boolean;
       if (i >= words.length) clearInterval(interval);
     }, speed);
     return () => clearInterval(interval);
-  }, [start, speed, text]);
+  }, [start, speed, words]);
 
-  if (!start) return null;
-
+  // The full text is always in the document for screen readers, search
+  // engines and "find in page"; the word-by-word reveal is a purely visual
+  // layer on top. (Previously the text did not exist until it had been
+  // scrolled into view and animated, and assistive technology read it out in
+  // fragments as it changed.)
   return (
     <>
-      {words.slice(0, count).join(' ')}
-      {!complete && <span className="stream-cursor">▋</span>}
+      <span className="visually-hidden">{text}</span>
+      {start && (
+        <span aria-hidden="true">
+          {words.slice(0, count).join(' ')}
+          {!complete && <span className="stream-cursor">▋</span>}
+        </span>
+      )}
     </>
   );
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export function Experience({ roles, education, awards }: ExperienceProps) {
@@ -61,15 +80,17 @@ export function Experience({ roles, education, awards }: ExperienceProps) {
         {/* Education — collapsible */}
         <div className="experience-collapsible">
           <button
+            type="button"
             className="experience-collapsible__header"
             onClick={() => setShowEducation(!showEducation)}
             aria-expanded={showEducation}
+            aria-controls="experience-education"
           >
             <span className="experience-collapsible__title">Education ({education.length})</span>
-            <span className={`experience-collapsible__chevron ${showEducation ? 'open' : ''}`}>▸</span>
+            <span className={`experience-collapsible__chevron ${showEducation ? 'open' : ''}`} aria-hidden="true">▸</span>
           </button>
           {showEducation && (
-            <div className="experience-collapsible__content">
+            <div className="experience-collapsible__content" id="experience-education">
               {education.map((edu) => (
                 <div key={edu.id} className="experience-edu-card">
                   <h4 className="experience-edu-qualification">{edu.qualification}</h4>
@@ -87,17 +108,19 @@ export function Experience({ roles, education, awards }: ExperienceProps) {
         {/* Awards & Certifications — collapsible */}
         <div className="experience-collapsible">
           <button
+            type="button"
             className="experience-collapsible__header"
             onClick={() => setShowAwards(!showAwards)}
             aria-expanded={showAwards}
+            aria-controls="experience-awards"
           >
             <span className="experience-collapsible__title">
               Awards &amp; Certifications ({awards.length})
             </span>
-            <span className={`experience-collapsible__chevron ${showAwards ? 'open' : ''}`}>▸</span>
+            <span className={`experience-collapsible__chevron ${showAwards ? 'open' : ''}`} aria-hidden="true">▸</span>
           </button>
           {showAwards && (
-            <div className="experience-collapsible__content">
+            <div className="experience-collapsible__content" id="experience-awards">
               <div className="experience-awards-list">
                 {awards.map((award) => (
                   <div key={award.id} className="experience-award-card">

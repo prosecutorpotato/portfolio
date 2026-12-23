@@ -17,23 +17,29 @@ export function Nav() {
   useEffect(() => {
     const onScroll = () => {
       setScrolled(window.scrollY > 40);
-      // Find which section is currently in view
-      const sections = SECTIONS.map((s) => document.getElementById(s.id)).filter(Boolean);
+      // Find which section is currently in view. Each element is looked up
+      // with its own id — filtering missing sections out of a parallel array
+      // would shift the indexes and highlight the wrong link.
       const midpoint = window.scrollY + window.innerHeight / 2;
-      for (let i = sections.length - 1; i >= 0; i--) {
-        if (sections[i]!.offsetTop <= midpoint) {
+      for (let i = SECTIONS.length - 1; i >= 0; i--) {
+        const el = document.getElementById(SECTIONS[i].id);
+        if (el && el.offsetTop <= midpoint) {
           setActive(SECTIONS[i].id);
           break;
         }
       }
     };
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
     onScroll();
-    return () => window.removeEventListener('scroll', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
   }, []);
 
   return (
-    <nav className={`nav ${scrolled ? 'nav--scrolled' : ''}`}>
+    <nav className={`nav ${scrolled ? 'nav--scrolled' : ''}`} aria-label="Sections">
       <div className="nav__inner">
         <a href="#hero" className="nav__logo" aria-label="Kenji Sison">
           KS
@@ -44,6 +50,7 @@ export function Nav() {
               <a
                 href={`#${s.id}`}
                 className={`nav__link ${active === s.id ? 'nav__link--active' : ''}`}
+                aria-current={active === s.id ? 'location' : undefined}
               >
                 {s.label}
               </a>
@@ -51,6 +58,7 @@ export function Nav() {
           ))}
         </ul>
         <button
+          type="button"
           className="nav__cta nav__cta--download"
           onClick={() => window.print()}
           aria-label="Download PDF resume"

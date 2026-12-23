@@ -189,6 +189,17 @@
   transition: r 0.2s ease;
 }
 
+/* Keyboard focus: ring the dot itself. The default outline would box the
+   whole group, including the connector line down to the axis. */
+.timeline-node:focus {
+  outline: none;
+}
+
+.timeline-node:focus-visible .timeline-dot {
+  stroke: var(--color-accent);
+  stroke-width: 4;
+}
+
 @keyframes timeline-pulse {
   0% { r: 10; opacity: 0.6; }
   100% { r: 24; opacity: 0; }

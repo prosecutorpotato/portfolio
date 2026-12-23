@@ -61,20 +61,21 @@ export function computeTimelineLayout(
 
   const parseDate = d3.timeParse('%Y-%m-%d');
 
-  // ── Group events by month ──────────────────────────────
-  const groupedByMonth = new Map<string, TimelineEvent[]>();
-  for (const ev of events) {
-    const key = getMonthKey(ev.date);
-    if (!groupedByMonth.has(key)) groupedByMonth.set(key, []);
-    groupedByMonth.get(key)!.push(ev);
+  // ── Parse dates ────────────────────────────────────────
+  // An event whose date cannot be parsed is left out rather than positioned
+  // at NaN (which would also poison the x scale for every other event).
+  const parsed: { event: TimelineEvent; parsedDate: Date; monthKey: string }[] = [];
+  for (const e of events) {
+    const parsedDate = parseDate(e.date);
+    if (parsedDate) parsed.push({ event: e, parsedDate, monthKey: getMonthKey(e.date) });
   }
 
-  // ── Parse dates ────────────────────────────────────────
-  const parsed = events.map((e) => ({
-    event: e,
-    parsedDate: parseDate(e.date)!,
-    monthKey: getMonthKey(e.date),
-  }));
+  // ── Group events by month ──────────────────────────────
+  const groupedByMonth = new Map<string, TimelineEvent[]>();
+  for (const { event, monthKey } of parsed) {
+    if (!groupedByMonth.has(monthKey)) groupedByMonth.set(monthKey, []);
+    groupedByMonth.get(monthKey)!.push(event);
+  }
 
   // ── X scale — time-based, extend to current date ───────
   const xExtent = d3.extent(parsed, (d) => d.parsedDate) as [Date | undefined, Date | undefined];
@@ -101,16 +102,21 @@ export function computeTimelineLayout(
   }));
 
   // ── Role spans ─────────────────────────────────────────
-  const roleSpans: PositionedRoleSpan[] = roles.map((role, idx) => {
-    const start = parseDate(role.startDate)!;
-    const end = role.endDate ? parseDate(role.endDate)! : new Date();
-    return {
+  // Roles with an unparseable start date are skipped; an unparseable or
+  // missing end date means "still going".
+  const roleSpans: PositionedRoleSpan[] = [];
+  for (const role of roles) {
+    const start = parseDate(role.startDate);
+    if (!start) continue;
+    const end = (role.endDate && parseDate(role.endDate)) || now;
+    const idx = roleSpans.length;
+    roleSpans.push({
       role,
       x0: xScale(start),
       x1: xScale(end),
       y: height / 2 + (idx % 2 === 0 ? 35 : -35),
-    };
-  });
+    });
+  }
 
   // ── "Now" marker ───────────────────────────────────────
   const nowX = xScale(now);

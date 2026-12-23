@@ -140,3 +140,39 @@ describe('computeTimelineLayout', () => {
     expect(emptyLayout.lastEvent).toBeNull();
   });
 });
+describe('computeTimelineLayout with malformed data', () => {
+  const badEvent: TimelineEvent = { ...events[0], id: 'ev-bad', date: 'sometime in 2021' };
+  const badRole: Role = { ...roles[0], id: 'role-bad', startDate: '' };
+
+  test('events with unparseable dates are left out instead of positioned at NaN', () => {
+    const layout = computeTimelineLayout([...events, badEvent], roles, 1000);
+    expect(layout.positionedEvents.map((p) => p.event.id)).not.toContain('ev-bad');
+    expect(layout.positionedEvents).toHaveLength(events.length);
+    for (const p of layout.positionedEvents) {
+      expect(Number.isFinite(p.x)).toBe(true);
+      expect(Number.isFinite(p.y)).toBe(true);
+    }
+    expect([...layout.groupedByMonth.values()].flat().map((e) => e.id)).not.toContain('ev-bad');
+  });
+
+  test('roles with unparseable start dates are skipped, the rest keep alternating', () => {
+    const layout = computeTimelineLayout(events, [badRole, ...roles], 1000);
+    expect(layout.roleSpans.map((r) => r.role.id)).toEqual(['role-1', 'role-2']);
+    expect(layout.roleSpans[0].y).not.toBe(layout.roleSpans[1].y);
+    for (const span of layout.roleSpans) {
+      expect(Number.isFinite(span.x0)).toBe(true);
+      expect(Number.isFinite(span.x1)).toBe(true);
+    }
+  });
+
+  test('a role with a malformed end date is treated as ongoing', () => {
+    const layout = computeTimelineLayout(events, [{ ...roles[0], endDate: 'n/a' }], 1000);
+    expect(layout.roleSpans[0].x1).toBeCloseTo(layout.xScale(layout.now), 5);
+  });
+
+  test('all events invalid behaves like no events', () => {
+    const layout = computeTimelineLayout([badEvent], roles, 1000);
+    expect(layout.positionedEvents).toEqual([]);
+    expect(layout.lastEvent).toBeNull();
+  });
+});
