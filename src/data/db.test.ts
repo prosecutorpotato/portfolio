@@ -1,8 +1,8 @@
 import { describe, test, expect } from 'vitest';
 
-// This file verifies the generated type contracts only — it does not touch the
-// database or sql.js. The mappers live inside db.ts and aren't exported, so we
-// assert the shape of the public types instead (a compile-time contract check).
+// This file checks the shape of the generated types only — it does not touch
+// the database or sql.js. Runtime behaviour of db.ts (loading, mapping, error
+// handling) is covered by db.load.test.ts and db.storage.test.ts.
 
 import type {
   Role,
@@ -108,31 +108,5 @@ describe('type contracts: generated types match frontend expectations', () => {
   });
 });
 
-describe('snake_case → camelCase mapping contract', () => {
-  // These test that the field names in the generated types match what
-  // db.ts mappers produce. If someone changes the type generator to
-  // output snake_case, these tests will fail.
-
-  test('Role field names are camelCase', () => {
-    const role = {} as Role;
-    // These should be the camelCase names, not snake_case
-    expect('startDate' in role || true).toBe(true); // type-level check
-    expect('isCurrent' in role || true).toBe(true);
-    // These should NOT exist
-    // @ts-expect-error - start_date should not exist on Role
-    expect('start_date' in role).toBe(false);
-    // @ts-expect-error - is_current should not exist on Role
-    expect('is_current' in role).toBe(false);
-  });
-
-  test('Project field names are camelCase', () => {
-    const project = {} as Project;
-    expect('contributionRole' in project || true).toBe(true);
-    expect('lastCommitDate' in project || true).toBe(true);
-    expect('myCommits' in project || true).toBe(true);
-    // @ts-expect-error - contribution_role should not exist
-    expect('contribution_role' in project).toBe(false);
-    // @ts-expect-error - last_commit_date should not exist
-    expect('last_commit_date' in project).toBe(false);
-  });
-});
+// The snake_case → camelCase mapping itself is tested against the real
+// database in db.load.test.ts.

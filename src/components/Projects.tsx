@@ -3,6 +3,7 @@ import MarqueeModule from 'react-fast-marquee';
 import type { Project, ContributionRole } from '../types';
 import { useScrollReveal } from '../hooks/useScrollReveal';
 import { formatDate, relativeTime } from '../lib/format';
+import { contributionPct } from '../lib/projects';
 import '../styles/projects.css';
 
 // Vite dev server doesn't resolve the CJS double-default-export correctly
@@ -23,16 +24,12 @@ function parseLanguages(langStr: string): string[] {
   return langStr.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 6);
 }
 
-function contributionPct(project: Project): number {
-  return project.totalCommits > 0
-    ? Math.round((project.myCommits / project.totalCommits) * 100)
-    : 100;
-}
 
 export function Projects({ projects }: ProjectsProps) {
   const [ref, visible] = useScrollReveal<HTMLDivElement>();
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [marqueeReady, setMarqueeReady] = useState(false);
+  const [layoutVersion, setLayoutVersion] = useState(0);
 
   const sorted = useMemo(
     () => [...projects].sort((a, b) => b.lastCommitDate.localeCompare(a.lastCommitDate)),
@@ -50,6 +47,9 @@ export function Projects({ projects }: ProjectsProps) {
   // the tallest value so all tiles are uniform without clipping content.
   useLayoutEffect(() => {
     if (!marqueeReady) return;
+    // A pinned card is expanded; measuring now would make every collapsed
+    // card as tall as the expanded one. Measure again once it is released.
+    if (pinnedId !== null) return;
     const section = ref.current;
     if (!section) return;
     const cards = section.querySelectorAll<HTMLElement>('.project-marquee-card');
@@ -63,7 +63,26 @@ export function Projects({ projects }: ProjectsProps) {
     });
 
     section.style.setProperty('--card-collapsed-height', `${max}px`);
-  }, [marqueeReady, projects, ref]);
+  }, [marqueeReady, projects, ref, layoutVersion, pinnedId]);
+
+  // Card text wraps differently at other widths, so the tallest card changes.
+  // Re-measure when the window width changes (not on height-only changes,
+  // which mobile browsers fire constantly as the address bar shows and hides).
+  useEffect(() => {
+    let lastWidth = window.innerWidth;
+    let frame = 0;
+    const onResize = () => {
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setLayoutVersion((v) => v + 1));
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
 
   return (
     <section id="projects" className="projects-section" ref={ref}>
@@ -96,7 +115,11 @@ export function Projects({ projects }: ProjectsProps) {
                 onClick={() => setPinnedId(isPinned ? null : project.id)}
                 role="button"
                 tabIndex={0}
+                aria-expanded={isPinned}
                 onKeyDown={(e) => {
+                  // Only keys pressed on the card itself, not ones bubbling
+                  // up from something inside it.
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     setPinnedId(isPinned ? null : project.id);
@@ -156,7 +179,7 @@ export function Projects({ projects }: ProjectsProps) {
                   </div>
                 )}
 
-                <div className="project-marquee-card__hint">
+                <div className="project-marquee-card__hint" aria-hidden="true">
                   {isPinned ? 'Click to release ▲' : 'Click to expand ▼'}
                 </div>
               </div>

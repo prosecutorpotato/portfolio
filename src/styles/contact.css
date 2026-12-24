@@ -211,3 +211,19 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Spam honeypot: present for bots, invisible and unreachable for people.
+   Positioned off-screen rather than display:none, which some bots skip. */
+.contact-form__honeypot {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+/* The live region is always present so results are announced. While empty it
+   must not add a flex gap below the submit button. */
+.contact-form__status-region:empty {
+  margin-top: calc(-1 * var(--space-sm));
+}

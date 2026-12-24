@@ -53,7 +53,7 @@ export function ErrorScreen({ error, onRetry }: ErrorScreenProps) {
         </p>
 
         <div className="error-screen__actions">
-          <button className="error-screen__btn error-screen__btn--primary" onClick={onRetry}>
+          <button type="button" className="error-screen__btn error-screen__btn--primary" onClick={onRetry}>
             Try again
           </button>
           <a

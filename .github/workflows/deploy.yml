@@ -3,19 +3,23 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# Runs for master queue behind each other, so the newest commit is always the
+# last one deployed and a deploy that has started is never cancelled.
+# A new push to a pull request replaces that PR's previous run.
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # ── Test gate: run unit + integration tests before deploying ──
+  # ── Checks: run on every PR and before every deploy ──
+  # Includes the auto-PRs from portfolio-backend, so a database that fails the
+  # integration tests is caught before it is merged rather than after.
   test:
     runs-on: ubuntu-latest
     steps:
@@ -24,36 +28,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - run: npm ci
+
+      - name: Lint
+        run: npm run lint
 
       - name: Run tests
         run: npm test
 
-  # ── Build + deploy: only runs if tests pass ──
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - run: npm ci
-
-      - run: npm run build:ci
-
-      - uses: actions/configure-pages@v5
+      - name: Type-check and build
+        run: npm run build:ci
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         with:
           path: dist
 
+  # ── Deploy: master only, and only what the checks above built ──
   deploy:
-    needs: build
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
